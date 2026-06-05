@@ -1,0 +1,130 @@
+--captive uses app_captive_type sourced from LOS in lieu of captive_type from csv as stop gap solution until captive table is finalized 
+with apps as (
+    select
+        date_trunc('month', submitted_at) as date,
+        case
+            when vehicle_type in ('rv') then 'RV'
+            when vehicle_type in ('marine') then 'Marine'
+            when vehicle_type in ('automobile') then 'Auto'
+            when vehicle_type in ('tractor','trailer','mower') then 'OPE'
+            when vehicle_type in ('pontoon hybrid') then 'Switch'
+            else 'PS'
+        end as vertical,
+        case
+            when vehicle_type in ('tractor','trailer','mower') 
+                and lender_id = 59 
+                and captive_partner_source = 'HNB' 
+                and submitted_at >= date('2026-03-09') then 'Captive'
+            when vehicle_type in ('tractor','trailer','mower') then 'Non-Captive'
+            when app_captive_type is null then 'Non-Captive'
+            when app_captive_type in ('ride-now') then 'Non-Captive'
+            else 'Captive'
+            end as captive,
+        best_risk_tier as rt,
+        count(*) as ct
+    from business_intelligence.data_mart
+    where
+        date_trunc('day', submitted_at) >= date('2025-01-01')
+        and date_trunc('day', submitted_at) < current_date
+        and app_type in ('Dealer','lightspeed')
+        and source_client not in ('direct_to_consumer_flex','direct_to_consumer_rv_dealer_partner')
+        and dealership_id not in (1, 7888, 19201, 19587, 19609, 19610)
+        and status not in ('Level 2')
+    group by 1,2,3,4
+),
+
+approvals as (
+    select
+        date_trunc('month', approved_date) as date,
+        case
+            when vehicle_type in ('rv') then 'RV'
+            when vehicle_type in ('marine') then 'Marine'
+            when vehicle_type in ('automobile') then 'Auto'
+            when vehicle_type in ('tractor','trailer','mower') then 'OPE'
+            when vehicle_type in ('pontoon hybrid') then 'Switch'
+            else 'PS'
+        end as vertical,
+        case
+            when vehicle_type in ('tractor','trailer','mower') 
+                and lender_id = 59 
+                and captive_partner_source = 'HNB' 
+                and submitted_at >= date('2026-03-09') then 'Captive'
+            when vehicle_type in ('tractor','trailer','mower') then 'Non-Captive'
+            when app_captive_type is null then 'Non-Captive'
+            when app_captive_type in ('ride-now') then 'Non-Captive'
+            else 'Captive'
+            end as captive,
+        best_risk_tier as rt,
+        count(*) as ct
+    from business_intelligence.data_mart
+    where
+        date_trunc('day', approved_date) >= date('2025-01-01')
+        and date_trunc('day', approved_date) < current_date
+        and date_trunc('day', submitted_at) >= date('2025-01-01')
+        and app_type in ('Dealer','lightspeed')
+        and source_client not in ('direct_to_consumer_flex','direct_to_consumer_rv_dealer_partner')
+        and dealership_id not in (1, 7888, 19201, 19587, 19609, 19610)
+        and is_approved = 'Yes'
+        and status not in ('Level 2')
+    group by 1,2,3,4
+),
+
+fundings as (
+    select
+        date_trunc('month', funding_pending_date) as date,
+        case
+            when vehicle_type in ('rv') then 'RV'
+            when vehicle_type in ('marine') then 'Marine'
+            when vehicle_type in ('automobile') then 'Auto'
+            when vehicle_type in ('tractor','trailer','mower') then 'OPE'
+            when vehicle_type in ('pontoon hybrid') then 'Switch'
+            else 'PS'
+        end as vertical,
+        case
+            when vehicle_type in ('tractor','trailer','mower') 
+                and lender_id = 59 
+                and captive_partner_source = 'HNB' 
+                and submitted_at >= date('2026-03-09') then 'Captive'
+            when vehicle_type in ('tractor','trailer','mower') then 'Non-Captive'
+            when app_captive_type is null then 'Non-Captive'
+            when app_captive_type in ('ride-now') then 'Non-Captive'
+            else 'Captive'
+            end as captive,
+        best_risk_tier as rt,
+        count(*) as ct,
+        sum(total_financed) as originations
+    from business_intelligence.data_mart
+    where 
+        date_trunc('day', funding_pending_date) >= date('2025-01-01')
+        and date_trunc('day', funding_pending_date) < current_date
+        and date_trunc('day', submitted_at) >= date('2025-01-01')
+        and is_funded = 'Yes'
+    group by 1,2,3,4
+)
+
+select
+    coalesce(apps.date, approvals.date, fundings.date) as date,
+    coalesce(apps.vertical, approvals.vertical, fundings.vertical) as vertical,
+    coalesce(apps.captive, approvals.captive, fundings.captive) as captive,
+    coalesce(apps.rt, approvals.rt, fundings.rt) as rt,
+
+    coalesce(apps.ct, 0) as app_ct,
+    coalesce(approvals.ct, 0) as approv_ct,
+    coalesce(fundings.ct, 0) as funded_ct,
+    coalesce(fundings.originations, 0) as origs
+
+from apps
+full outer join approvals
+    on approvals.date = apps.date
+   and approvals.vertical = apps.vertical
+   and approvals.captive = apps.captive
+   and approvals.rt = apps.rt
+
+full outer join fundings
+    on fundings.date = coalesce(apps.date, approvals.date)
+   and fundings.vertical = coalesce(apps.vertical, approvals.vertical)
+   and fundings.captive = coalesce(apps.captive, approvals.captive)
+   and fundings.rt = coalesce(apps.rt, approvals.rt)
+
+where coalesce(apps.date, approvals.date, fundings.date) >= date('2025-01-01')
+order by 1,2,3,4
